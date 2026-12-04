@@ -1,5 +1,7 @@
 from typing import Any, Iterable, Generator
 
+SAMPLE_FIELDS = frozenset({"stationName", "timestamp", "temperature"})
+
 
 def process_events(events: Iterable[dict[str, Any]]) -> Generator[dict[str, Any], None, None]:
     """Aggregate weather samples and answer control messages, one event at a time.
@@ -14,6 +16,12 @@ def process_events(events: Iterable[dict[str, Any]]) -> Generator[dict[str, Any]
         message_type = event.get("type")
 
         if message_type == "sample":
+            missing = SAMPLE_FIELDS - event.keys()
+            if missing:
+                raise ValueError(
+                    f"Sample message {event!r} is missing fields {sorted(missing)}. "
+                    "Please verify input."
+                )
             name = event["stationName"]
             temperature = event["temperature"]
             as_of = event["timestamp"]

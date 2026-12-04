@@ -1,4 +1,8 @@
-from typing import Any
+import json
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any, Iterator
 
 import pytest
 
@@ -78,18 +82,40 @@ def test_control_messages_ignored_without_data(control: dict[str, Any]) -> None:
     ({"type": "forecast"}, "Unknown message type 'forecast'"),
     ({"stationName": "Foster"}, "Unknown message type None"),
     ({"type": "control", "command": "rewind"}, "Unknown control command 'rewind'"),
+    ({"type": "sample", "stationName": "Foster", "timestamp": 1},
+     r"missing fields \['temperature'\]"),
 ])
-def test_unknown_messages_raise(event: dict[str, Any], match: str) -> None:
+def test_invalid_messages_raise(event: dict[str, Any], match: str) -> None:
     with pytest.raises(ValueError, match=match) as error:
         run([event])
     assert "Please verify input." in str(error.value)
 
 
 def test_events_are_processed_lazily() -> None:
-    def events():
+    def events() -> Iterator[dict[str, Any]]:
         yield sample("Foster", 1, 37.1)
         yield SNAPSHOT
         raise AssertionError("input consumed past the first snapshot")
 
     outputs = weather.process_events(events())
     assert next(outputs)["asOf"] == 1
+
+
+def test_main_reads_json_lines_from_stdin_and_writes_json_lines() -> None:
+    stdin = "".join(json.dumps(event) + "\n" for event in [
+        sample("Foster", 1, 37.1),
+        SNAPSHOT,
+        RESET,
+    ])
+    result = subprocess.run(
+        [sys.executable, "-m", "interview"],
+        input=stdin,
+        capture_output=True,
+        text=True,
+        check=True,
+        cwd=Path(__file__).parent.parent,
+    )
+    assert [json.loads(line) for line in result.stdout.splitlines()] == [
+        {"type": "snapshot", "asOf": 1, "stations": {"Foster": {"high": 37.1, "low": 37.1}}},
+        {"type": "reset", "asOf": 1},
+    ]
